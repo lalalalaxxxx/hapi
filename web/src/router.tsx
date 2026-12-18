@@ -72,6 +72,7 @@ import SettingsMachinesPage from '@/routes/settings/machines'
 import SettingsAboutPage from '@/routes/settings/about'
 import SettingsStoragePage from '@/routes/settings/storage'
 import SettingsUsagePage from '@/routes/settings/usage'
+import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import SharePage from '@/routes/share'
 import { retargetSharePendingTransfer, setSharePendingTransfer } from '@/lib/sharePendingState'
 import { deleteShareTransfer, parseShareSearch } from '@/lib/shareTransfer'
@@ -135,8 +136,29 @@ function SettingsIcon(props: { className?: string }) {
     )
 }
 
+function UsageChartIcon(props: { className?: string }) {
+    return (
+        <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={props.className}
+        >
+            <path d="M3 3v18h18" />
+            <path d="M7 16l4-4 4 2 5-6" />
+        </svg>
+    )
+}
+
 function SessionsPage() {
-    const { api, baseUrl, titleSuggestionAvailable = false } = useAppContext()
+    const { api, token, baseUrl, titleSuggestionAvailable = false } = useAppContext()
+    const canViewGlobalUsage = getNamespaceFromToken(token) === 'default'
     const navigate = useNavigate()
     const pathname = useLocation({ select: location => location.pathname })
     const matchRoute = useMatchRoute()
@@ -230,9 +252,24 @@ function SessionsPage() {
                         onRefresh={handleRefresh}
                         isLoading={isLoading}
                         // Keep ranks: new 4, unread lens 5, settings 6,
-                        // mark-all 7, browse 8. Higher sheds into More first (#2039).
+                        // mark-all 7, browse 8, usage 9. Higher sheds into More first (#2039).
                         renderHeader
                         toolbarExtras={[
+                            ...(canViewGlobalUsage ? [{
+                                id: 'usage',
+                                keep: 9,
+                                node: (
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate({ to: '/settings/usage' })}
+                                        className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
+                                        title={t('settings.usage.title')}
+                                        aria-label={t('settings.usage.title')}
+                                    >
+                                        <UsageChartIcon className="h-5 w-5" />
+                                    </button>
+                                )
+                            }] : []),
                             ...(canBrowse ? [{
                                 id: 'browse',
                                 keep: 8,
@@ -316,7 +353,8 @@ function classifySendError(
 }
 
 function SessionPage() {
-    const { api, titleSuggestionAvailable = false } = useAppContext()
+    const { api, token, titleSuggestionAvailable = false } = useAppContext()
+    const canViewGlobalUsage = getNamespaceFromToken(token) === 'default'
     const { t } = useTranslation()
     const goBack = useAppGoBack()
     const navigate = useNavigate()
@@ -769,6 +807,7 @@ function SessionPage() {
         <SessionChat
             api={api}
             titleSuggestionAvailable={titleSuggestionAvailable}
+            canViewGlobalUsage={canViewGlobalUsage}
             session={session}
             cursorChatOnDisk={cursorChatStoreStatus?.onDisk}
             reopenDisabledReason={cursorReopenDisabledReason}

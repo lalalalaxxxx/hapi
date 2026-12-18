@@ -28,6 +28,8 @@ import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { selectMobileSessionHeaderSecondary } from '@/lib/sessionHeaderMobileMetadata'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { markSessionUnread } from '@/lib/sessionLastSeen'
+import { SessionTelemetryPopover } from '@/components/SessionTelemetryPopover'
+import { formatCompactTokens, formatUsdAmount, type SessionTelemetry } from '@/lib/sessionTelemetry'
 
 /** Same preference order as session-list chips: display label → host → short id. */
 export function resolveSessionHeaderMachineLabel(
@@ -139,6 +141,11 @@ function ModelChangingStatus() {
 export function SessionHeader(props: {
     session: Session
     serviceTier?: string | null
+    observedModel?: string | null
+    telemetry?: SessionTelemetry | null
+    onRefreshTelemetry?: () => void
+    isRefreshingTelemetry?: boolean
+    onOpenUsageDashboard?: () => void
     onBack: () => void
     onToggleFiles?: () => void
     filesActive?: boolean
@@ -161,7 +168,21 @@ export function SessionHeader(props: {
     const title = useMemo(() => getSessionTitle(session), [session])
     const worktreeBranch = session.metadata?.worktree?.branch?.trim() || null
     const { preferences: headerMetadata } = useSessionHeaderMetadata()
-    const modelLabel = getSessionModelLabel(session)
+    const observedModel = props.observedModel ?? props.telemetry?.observedModel ?? null
+    const modelLabel = getSessionModelLabel(session, observedModel)
+    const headerUsageSummary = useMemo(() => {
+        const usage = props.telemetry?.usage
+        if (!headerMetadata.usage || !usage || usage.totalTokens <= 0) return null
+        const tokenText = `${usage.isPartialWindow ? '~' : ''}${formatCompactTokens(usage.totalTokens)}`
+        const parts: string[] = [tokenText]
+        if (usage.cacheHitRate !== null) {
+            parts.push(`${Math.round(usage.cacheHitRate)}% ${t('session.telemetry.cacheShort')}`)
+        }
+        if (usage.totalCostUsd !== null && !usage.economicsPartial) {
+            parts.push(formatUsdAmount(usage.totalCostUsd))
+        }
+        return parts.join(' · ')
+    }, [headerMetadata.usage, props.telemetry?.usage, t])
     const isModelChanging = useIsMutating({
         mutationKey: sessionModelMutationKey(session.id),
         exact: true,
@@ -433,9 +454,21 @@ export function SessionHeader(props: {
                                 </span>
                             ) : null}
                             {headerMetadata.model && modelLabel ? (
-                                <span className="inline-flex items-center gap-1.5">
+                                <span
+                                    className="inline-flex items-center gap-1.5"
+                                    title={observedModel && observedModel !== modelLabel.value ? observedModel : undefined}
+                                >
                                     <span>{headerMetadata.showLabels ? `${t(modelLabel.key)}: ` : ''}{modelLabel.value}</span>
                                     {isModelChanging ? <ModelChangingStatus /> : null}
+                                </span>
+                            ) : null}
+                            {headerUsageSummary ? (
+                                <span
+                                    data-testid="session-header-usage"
+                                    className="tabular-nums"
+                                    title={props.telemetry?.usage?.isPartialWindow ? t('session.telemetry.partialWindow') : undefined}
+                                >
+                                    {headerMetadata.showLabels ? `${t('session.header.usage')}: ` : ''}{headerUsageSummary}
                                 </span>
                             ) : null}
                             {headerMetadata.reasoning && reasoningLabel ? (
@@ -455,6 +488,17 @@ export function SessionHeader(props: {
                             ) : null}
                         </div>
                     </div>
+
+                    {props.telemetry ? (
+                        <SessionTelemetryPopover
+                            session={session}
+                            telemetry={props.telemetry}
+                            machineLabel={machineLabel}
+                            onRefresh={props.onRefreshTelemetry}
+                            isRefreshing={props.isRefreshingTelemetry}
+                            onOpenUsageDashboard={props.onOpenUsageDashboard}
+                        />
+                    ) : null}
 
                     {props.onToggleFiles ? (
                         <button

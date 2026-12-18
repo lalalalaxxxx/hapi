@@ -240,4 +240,89 @@ describe('StatusBar context details popover', () => {
         const cacheLine = await screen.findByText('Cache: 86k')
         expect(cacheLine.parentElement?.textContent).toBe('Cache: 86kUsed: 90k (35%)Remaining: 168k (65%)')
     })
+
+    it('renders active model, cumulative session usage popover, and rate limit pill when supplied', async () => {
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        render(
+            <I18nProvider>
+                <StatusBar
+                    active
+                    thinking={false}
+                    agentState={null}
+                    activeModelLabel="claude-opus-4-6"
+                    sessionUsage={{
+                        source: 'hub',
+                        inputTokens: 100_000,
+                        outputTokens: 20_000,
+                        cacheReadTokens: 80_000,
+                        cacheCreationTokens: 0,
+                        totalTokens: 120_000,
+                        uncachedTokens: 40_000,
+                        requests: 5,
+                        cacheHitRate: 80,
+                        byModel: [
+                            {
+                                modelId: 'claude-opus-4-6',
+                                label: 'claude-opus-4-6',
+                                inputTokens: 100_000,
+                                outputTokens: 20_000,
+                                cacheReadTokens: 80_000,
+                                cacheCreationTokens: 0,
+                                totalTokens: 120_000,
+                                uncachedTokens: 40_000,
+                                requests: 5,
+                                cacheHitRate: 80,
+                                sharePercent: 100
+                            }
+                        ],
+                        totalCostUsd: 0.35,
+                        totalDurationMs: null,
+                        compactCount: 0,
+                        tokensSavedByCompact: 0,
+                        isPartialWindow: false,
+                        economicsPartial: false
+                    }}
+                    rateLimit={{
+                        kind: 'warning',
+                        limitType: 'five_hour',
+                        utilization: 0.9,
+                        endsAt: Date.now() + 3_600_000,
+                        timestamp: Date.now()
+                    }}
+                />
+            </I18nProvider>
+        )
+
+        expect(screen.getByTestId('status-bar-model')).toHaveTextContent('claude-opus-4-6')
+        expect(screen.getByTestId('status-bar-rate-limit')).toHaveTextContent('限额 90%')
+
+        const usageTrigger = screen.getByTestId('status-bar-session-usage')
+        expect(usageTrigger).toHaveTextContent('Σ 120K · $0.350')
+        fireEvent.click(usageTrigger)
+
+        expect(await screen.findByText('本会话累计用量')).toBeInTheDocument()
+        expect(screen.getByText('80.0%')).toBeInTheDocument()
+    })
+
+    it('hides expired rate limit pills automatically', () => {
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        render(
+            <I18nProvider>
+                <StatusBar
+                    active
+                    thinking={false}
+                    agentState={null}
+                    rateLimit={{
+                        kind: 'warning',
+                        limitType: 'five_hour',
+                        utilization: 0.9,
+                        endsAt: Date.now() - 10_000,
+                        timestamp: Date.now() - 60_000
+                    }}
+                />
+            </I18nProvider>
+        )
+
+        expect(screen.queryByTestId('status-bar-rate-limit')).not.toBeInTheDocument()
+    })
 })

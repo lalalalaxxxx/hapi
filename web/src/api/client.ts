@@ -57,6 +57,7 @@ import type {
     SqliteStorageUsageResponse,
     HubSettingsResponse,
     UpdateHubSettingsRequest,
+    SessionUsageResponse,
     UsageSummaryResponse,
     UploadFileResponse
 } from '@hapi/protocol/apiTypes'
@@ -812,7 +813,7 @@ export class ApiClient {
     }
 
     async getUsageSummary(
-        range: '7d' | '30d' | 'all' = '7d',
+        range: '24h' | '7d' | '30d' | 'all' = '7d',
         timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     ): Promise<UsageSummaryResponse> {
         const params = new URLSearchParams({
@@ -820,6 +821,10 @@ export class ApiClient {
             timeZone
         })
         return await this.request<UsageSummaryResponse>(`/api/usage/summary?${params.toString()}`)
+    }
+
+    async getSessionUsage(sessionId: string): Promise<SessionUsageResponse> {
+        return await this.request<SessionUsageResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/usage`)
     }
 
     async restartMachineRunner(machineId: string): Promise<{ message: string }> {

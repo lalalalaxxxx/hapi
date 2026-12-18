@@ -10,6 +10,7 @@ import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatScheduledTooltipDetail } from '@/lib/scheduledTime'
 import { getCodexImportedAt } from '@/lib/codexImportedSessions'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { getSessionModelLabel } from '@/lib/sessionModelLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 
@@ -136,6 +137,7 @@ export function SessionRowSummary(props: {
     } = props
     const { t } = useTranslation()
     const sessionName = getSessionTitle(s)
+    const modelLabel = getSessionModelLabel(s)
     const worktreeLabel = getWorktreeSessionLabel(s)
     const todoProgress = getTodoProgress(s)
     const attention = useMemo(
@@ -162,6 +164,15 @@ export function SessionRowSummary(props: {
     const attentionId = attentionTooltipIdProp ?? ownedIds.attentionId
     const scheduleId = scheduleTooltipIdProp ?? ownedIds.scheduleId
     const timeLabel = getSessionTimeLabel(s, t)
+    const modelChip = modelLabel ? (
+        <span
+            data-testid="session-row-model"
+            className="max-w-[8.5rem] shrink-0 truncate rounded bg-[var(--app-subtle-bg)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--app-hint)]"
+            title={s.model ?? modelLabel.value}
+        >
+            {modelLabel.value}
+        </span>
+    ) : null
 
     return (
         <div className={`flex w-full min-w-0 flex-col gap-1 ${className ?? ''}`}>
@@ -289,17 +300,25 @@ export function SessionRowSummary(props: {
                 </div>
             </div>
             {projectLabel || machineLabel ? (
-                <div className="truncate text-xs text-[var(--app-hint)]" title={[projectLabel, machineLabel].filter(Boolean).join(' · ')}>
-                    {[projectLabel, machineLabel].filter(Boolean).join(' · ')}
+                <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-[var(--app-hint)]">
+                    <div className="min-w-0 truncate" title={[projectLabel, machineLabel].filter(Boolean).join(' · ')}>
+                        {[projectLabel, machineLabel].filter(Boolean).join(' · ')}
+                    </div>
+                    {modelChip}
                 </div>
-            ) : showPath || worktreeLabel ? (
-                <div
-                    className="truncate text-xs text-[var(--app-hint)]"
-                    title={worktreeLabel
-                        ? s.metadata?.worktree?.worktreePath ?? s.metadata?.path
-                        : undefined}
-                >
-                    {worktreeLabel ?? s.metadata?.path ?? s.id}
+            ) : showPath || worktreeLabel || modelChip ? (
+                <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-[var(--app-hint)]">
+                    {showPath || worktreeLabel ? (
+                        <div
+                            className="min-w-0 truncate"
+                            title={worktreeLabel
+                                ? s.metadata?.worktree?.worktreePath ?? s.metadata?.path
+                                : undefined}
+                        >
+                            {worktreeLabel ?? s.metadata?.path ?? s.id}
+                        </div>
+                    ) : <span />}
+                    {modelChip}
                 </div>
             ) : null}
         </div>

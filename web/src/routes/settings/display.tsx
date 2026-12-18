@@ -154,6 +154,7 @@ export default function SettingsDisplayPage() {
         { key: 'machine', labelKey: 'settings.display.sessionHeader.machine' },
         { key: 'lastActive', labelKey: 'settings.display.sessionHeader.lastActive' },
         { key: 'model', labelKey: 'settings.display.sessionHeader.model' },
+        { key: 'usage', labelKey: 'settings.display.sessionHeader.usage' },
         { key: 'reasoning', labelKey: 'settings.display.sessionHeader.reasoning' },
         { key: 'fastMode', labelKey: 'settings.display.sessionHeader.fastMode' },
         { key: 'createdAt', labelKey: 'settings.display.sessionHeader.createdAt' },

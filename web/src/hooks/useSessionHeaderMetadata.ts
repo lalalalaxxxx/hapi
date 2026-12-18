@@ -4,6 +4,7 @@ export type SessionHeaderMetadataKey =
     | 'showLabels'
     | 'agent'
     | 'model'
+    | 'usage'
     | 'reasoning'
     | 'fastMode'
     | 'machine'
@@ -18,6 +19,7 @@ export const DEFAULT_SESSION_HEADER_METADATA: SessionHeaderMetadataPreferences =
     showLabels: true,
     agent: true,
     model: true,
+    usage: true,
     reasoning: true,
     fastMode: true,
     machine: true,

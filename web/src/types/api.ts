@@ -51,9 +51,12 @@ export type {
     SlashCommandsResponse,
     SessionResponse,
     SessionTitleSuggestionResponse,
+    SessionUsageResponse,
     SessionsResponse,
     SpawnResponse,
-    UploadFileResponse
+    UploadFileResponse,
+    UsageSummaryBucket,
+    UsageSummaryResponse
 } from '@hapi/protocol/apiTypes'
 
 export type {

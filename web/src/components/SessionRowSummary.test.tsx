@@ -154,4 +154,18 @@ describe('SessionRowSummary background status', () => {
 
         expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('New activity')
     })
+
+    it('renders a compact model chip when the session reports a model', () => {
+        const session = makeSummary({
+            model: 'opus',
+        })
+
+        render(
+            <I18nProvider>
+                <SessionRowSummary session={session} />
+            </I18nProvider>
+        )
+
+        expect(screen.getByTestId('session-row-model')).toHaveTextContent('Opus')
+    })
 })

@@ -90,6 +90,8 @@ import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { TeamPanel } from '@/components/TeamPanel'
 import { SessionStatusPanel } from '@/components/SessionStatusPanel'
 import { buildSessionStatusData } from '@/chat/sessionStatus'
+import { useSessionUsage } from '@/hooks/queries/useSessionUsage'
+import { buildSessionTelemetry } from '@/lib/sessionTelemetry'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
@@ -611,6 +613,8 @@ type SessionChatProps = {
     // Called when an `abort-restore` event arrives and the composer is not empty,
     // so the caller can surface the aborted text via the existing sendError path.
     onAbortRestore?: (text: string) => void
+    /** True when the current auth token belongs to the default hub-owner namespace. */
+    canViewGlobalUsage?: boolean
 }
 
 /**
@@ -1450,6 +1454,42 @@ function SessionChatInner(props: SessionChatProps) {
         }),
         [normalizedMessages, normalizedGoalStateMessages, props.session.agentState]
     )
+    const sessionUsageState = useSessionUsage({
+        api: props.api,
+        sessionId: props.session.id,
+        activitySignal: reduced.latestUsage?.timestamp ?? props.session.updatedAt
+    })
+    const sessionTelemetry = useMemo(
+        () => buildSessionTelemetry({
+            session: props.session,
+            messages: normalizedMessages,
+            rawMessages: props.messages,
+            latestUsage: reduced.latestUsage,
+            hubUsage: sessionUsageState.usage,
+            contextWindowOverride: piContextWindow,
+            effectiveServiceTier: effectiveCodexServiceTier,
+            hasMoreMessages: props.hasMoreMessages
+        }),
+        [
+            props.session,
+            normalizedMessages,
+            props.messages,
+            reduced.latestUsage,
+            sessionUsageState.usage,
+            piContextWindow,
+            effectiveCodexServiceTier,
+            props.hasMoreMessages
+        ]
+    )
+    const handleOpenUsageDashboard = useMemo(() => {
+        if (!props.canViewGlobalUsage) return undefined
+        return () => {
+            void navigate({ to: '/settings/usage' })
+        }
+    }, [props.canViewGlobalUsage, navigate])
+    const handleRefreshTelemetry = useCallback(() => {
+        void sessionUsageState.refetch()
+    }, [sessionUsageState.refetch])
     const reconciled = useMemo(
         () => reconcileChatBlocks(reduced.blocks, blocksByIdRef.current),
         [reduced.blocks]
@@ -1890,6 +1930,11 @@ function SessionChatInner(props: SessionChatProps) {
             <SessionHeader
                 session={props.session}
                 serviceTier={effectiveCodexServiceTier}
+                observedModel={sessionTelemetry.observedModel}
+                telemetry={sessionTelemetry}
+                onRefreshTelemetry={handleRefreshTelemetry}
+                isRefreshingTelemetry={sessionUsageState.isFetching}
+                onOpenUsageDashboard={handleOpenUsageDashboard}
                 onBack={props.onBack}
                 onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
                 filesActive={false}
@@ -2123,6 +2168,10 @@ function SessionChatInner(props: SessionChatProps) {
                         contextCacheRead={reduced.latestUsage?.cacheRead}
                         contextWindow={reduced.latestUsage?.contextWindow ?? piContextWindow}
                         contextModel={reduced.latestUsage?.model ?? props.session.model}
+                        activeModelLabel={sessionTelemetry.displayModel}
+                        sessionUsage={sessionTelemetry.usage}
+                        rateLimit={sessionTelemetry.rateLimit}
+                        onOpenUsageDashboard={handleOpenUsageDashboard}
                         controlledByUser={controlledByUser}
                         onCollaborationModeChange={
                             codexCollaborationModeSupported && props.session.active && !controlledByUser

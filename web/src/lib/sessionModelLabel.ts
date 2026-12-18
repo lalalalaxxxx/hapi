@@ -9,16 +9,38 @@ export type SessionModelLabel = {
     value: string
 }
 
-function getModelLabel(model: string): string | null {
-    return getAgyModelLabel(model) ?? getClaudeModelLabel(model)
+const GENERIC_MODEL_SENTINELS = new Set(['default', 'auto'])
+
+export function formatFriendlyModelName(model: string): string {
+    const trimmed = model.trim()
+    if (!trimmed) return ''
+    return getAgyModelLabel(trimmed) ?? getClaudeModelLabel(trimmed) ?? trimmed
 }
 
-export function getSessionModelLabel(session: SessionModelSource): SessionModelLabel | null {
+export function getSessionModelLabel(
+    session: SessionModelSource,
+    observedModel?: string | null
+): SessionModelLabel | null {
     const explicitModel = typeof session.model === 'string' ? session.model.trim() : ''
+    const observed = typeof observedModel === 'string' ? observedModel.trim() : ''
+
     if (explicitModel) {
+        if (observed && GENERIC_MODEL_SENTINELS.has(explicitModel.toLowerCase())) {
+            return {
+                key: 'session.item.model',
+                value: formatFriendlyModelName(observed)
+            }
+        }
         return {
             key: 'session.item.model',
-            value: getModelLabel(explicitModel) ?? explicitModel
+            value: formatFriendlyModelName(explicitModel)
+        }
+    }
+
+    if (observed) {
+        return {
+            key: 'session.item.model',
+            value: formatFriendlyModelName(observed)
         }
     }
 

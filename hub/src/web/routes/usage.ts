@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
-import type { UsageSummaryResponse } from '@hapi/protocol/apiTypes'
+import type { SessionUsageResponse, UsageSummaryResponse } from '@hapi/protocol/apiTypes'
 import type { WebAppEnv } from '../middleware/auth'
 import type { Store } from '../../store'
-import { getUsageSummary } from '../../sync/usageService'
+import { getSessionUsage, getUsageSummary } from '../../sync/usageService'
 
 export function createUsageRoutes(store: Store): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
@@ -22,6 +22,16 @@ export function createUsageRoutes(store: Store): Hono<WebAppEnv> {
             return c.json({ error: 'Invalid timeZone' }, 400)
         }
         const response: UsageSummaryResponse = getUsageSummary(store, c.get('namespace'), range, timeZone)
+        c.header('Cache-Control', 'no-store')
+        return c.json(response)
+    })
+
+    app.get('/sessions/:id/usage', (c) => {
+        const sessionId = c.req.param('id')
+        const response: SessionUsageResponse | null = getSessionUsage(store, sessionId, c.get('namespace'))
+        if (!response) {
+            return c.json({ error: 'Session not found' }, 404)
+        }
         c.header('Cache-Control', 'no-store')
         return c.json(response)
     })

@@ -1006,3 +1006,19 @@ export type UsageSummaryResponse = {
     byModel: UsageSummaryBucket[]
     updatedAt: number
 }
+
+export type SessionUsageResponse = {
+    sessionId: string
+    totals: {
+        inputTokens: number
+        outputTokens: number
+        cacheReadTokens: number
+        cacheCreationTokens: number
+        totalTokens: number
+        uncachedTokens: number
+        requests: number
+    }
+    byModel: UsageSummaryBucket[]
+    latestModel: string | null
+    updatedAt: number
+}

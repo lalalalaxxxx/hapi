@@ -48,6 +48,7 @@ import { useComposerEnterBehavior } from '@/hooks/useComposerEnterBehavior'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import { StatusBar } from '@/components/AssistantChat/StatusBar'
+import type { SessionRateLimitStatus, SessionTelemetryUsage } from '@/lib/sessionTelemetry'
 import {
     ComposerButtons,
     UnifiedButton,
@@ -307,6 +308,14 @@ export function HappyComposer(props: {
     contextWindow?: number | null
     /** Model for the context-window heuristic; see StatusBar.contextModel. */
     contextModel?: string | null
+    /** Friendly active model label (falls back to observed runtime model) for StatusBar. */
+    activeModelLabel?: string | null
+    /** Cumulative session usage for StatusBar breakdown chip. */
+    sessionUsage?: SessionTelemetryUsage | null
+    /** Latest rate-limit warning/reached status for StatusBar pill. */
+    rateLimit?: SessionRateLimitStatus | null
+    /** Optional navigation handler to open global usage dashboard. */
+    onOpenUsageDashboard?: () => void
     controlledByUser?: boolean
     concurrentClients?: boolean
     agentFlavor?: string | null
@@ -2230,6 +2239,10 @@ export function HappyComposer(props: {
                         copilotAgentMode={copilotAgentMode}
                         agentFlavor={agentFlavor}
                         voiceStatus={effectiveVoiceStatus}
+                        activeModelLabel={props.activeModelLabel}
+                        sessionUsage={props.sessionUsage}
+                        rateLimit={props.rateLimit}
+                        onOpenUsageDashboard={props.onOpenUsageDashboard}
                     />
 
                     {dictationActive && dictation.partialTranscript ? (

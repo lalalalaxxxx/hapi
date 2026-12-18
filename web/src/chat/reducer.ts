@@ -179,6 +179,12 @@ export function reduceChatBlocks(
     for (let i = normalized.length - 1; i >= 0; i--) {
         const msg = normalized[i]
         if (msg.usage && isUsageVisibleInParentContext(msg)) {
+            const eventModel = msg.role === 'event'
+                && msg.content.type === 'token-count'
+                && typeof msg.content.model === 'string'
+                && msg.content.model.trim()
+                ? msg.content.model.trim()
+                : null
             latestUsage = {
                 inputTokens: msg.usage.input_tokens,
                 outputTokens: msg.usage.output_tokens,
@@ -186,7 +192,7 @@ export function reduceChatBlocks(
                 cacheRead: msg.usage.cache_read_input_tokens ?? 0,
                 contextSize: calculateContextSize(msg.usage),
                 contextWindow: msg.usage.context_window ?? null,
-                model: msg.model ?? null,
+                model: msg.model ?? eventModel,
                 timestamp: msg.createdAt
             }
             break
