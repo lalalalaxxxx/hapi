@@ -85,13 +85,18 @@ import {
 import { useTranslation } from '@/lib/use-translation'
 import type { SendMessageAcceptance, SendMessageSettlement } from '@/hooks/mutations/useSendMessage'
 import { handoffComposerDraft, transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
-import { SessionHeader } from '@/components/SessionHeader'
+import { SessionHeader, resolveSessionHeaderMachineLabel } from '@/components/SessionHeader'
 import { CursorMigrationBanner } from '@/components/CursorMigrationBanner'
 import { TeamPanel } from '@/components/TeamPanel'
 import { SessionStatusPanel } from '@/components/SessionStatusPanel'
 import { buildSessionStatusData } from '@/chat/sessionStatus'
 import { useSessionUsage } from '@/hooks/queries/useSessionUsage'
+import { useMachineAgentQuota, useResolvedPlanQuota } from '@/hooks/queries/useMachineAgentQuota'
+import { useMachines } from '@/hooks/queries/useMachines'
+import { useMachineLabels } from '@/hooks/useMachineLabels'
 import { buildSessionTelemetry } from '@/lib/sessionTelemetry'
+import { resolveEffectiveModelId } from '@/lib/sessionModelLabel'
+import { ModelQuotaRingButton } from '@/components/AssistantChat/ModelQuotaRingButton'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
@@ -1454,11 +1459,25 @@ function SessionChatInner(props: SessionChatProps) {
         }),
         [normalizedMessages, normalizedGoalStateMessages, props.session.agentState]
     )
+    const sessionActivitySignal = reduced.latestUsage?.timestamp ?? props.session.updatedAt
     const sessionUsageState = useSessionUsage({
         api: props.api,
         sessionId: props.session.id,
-        activitySignal: reduced.latestUsage?.timestamp ?? props.session.updatedAt
+        activitySignal: sessionActivitySignal
     })
+    const machineQuotaState = useMachineAgentQuota({
+        api: props.api,
+        machineId: sessionMachineId,
+        flavor: agentFlavor,
+        enabled: Boolean(props.api && sessionMachineId),
+        activitySignal: sessionActivitySignal
+    })
+    const { machines } = useMachines(props.api, Boolean(props.api))
+    const machineLabelsById = useMachineLabels(machines)
+    const sessionMachineLabel = useMemo(
+        () => resolveSessionHeaderMachineLabel(props.session, machineLabelsById),
+        [props.session, machineLabelsById]
+    )
     const sessionTelemetry = useMemo(
         () => buildSessionTelemetry({
             session: props.session,
@@ -1481,6 +1500,25 @@ function SessionChatInner(props: SessionChatProps) {
             props.hasMoreMessages
         ]
     )
+    const effectiveModelId = useMemo(
+        () => resolveEffectiveModelId({
+            configuredModel: sessionTelemetry.configuredModel,
+            observedModel: sessionTelemetry.observedModel,
+            displayModel: sessionTelemetry.displayModel
+        }),
+        [
+            sessionTelemetry.configuredModel,
+            sessionTelemetry.observedModel,
+            sessionTelemetry.displayModel
+        ]
+    )
+    const planQuota = useResolvedPlanQuota({
+        model: effectiveModelId,
+        agentFlavor,
+        machineQuota: machineQuotaState.quota,
+        rateLimit: sessionTelemetry.rateLimit,
+        onResetRefresh: machineQuotaState.refresh
+    })
     const handleOpenUsageDashboard = useMemo(() => {
         if (!props.canViewGlobalUsage) return undefined
         return () => {
@@ -1489,7 +1527,9 @@ function SessionChatInner(props: SessionChatProps) {
     }, [props.canViewGlobalUsage, navigate])
     const handleRefreshTelemetry = useCallback(() => {
         void sessionUsageState.refetch()
-    }, [sessionUsageState.refetch])
+        void machineQuotaState.refresh()
+    }, [sessionUsageState.refetch, machineQuotaState.refresh])
+    const isRefreshingTelemetry = sessionUsageState.isFetching || machineQuotaState.isFetching
     const reconciled = useMemo(
         () => reconcileChatBlocks(reduced.blocks, blocksByIdRef.current),
         [reduced.blocks]
@@ -1932,8 +1972,9 @@ function SessionChatInner(props: SessionChatProps) {
                 serviceTier={effectiveCodexServiceTier}
                 observedModel={sessionTelemetry.observedModel}
                 telemetry={sessionTelemetry}
+                planQuota={planQuota}
                 onRefreshTelemetry={handleRefreshTelemetry}
-                isRefreshingTelemetry={sessionUsageState.isFetching}
+                isRefreshingTelemetry={isRefreshingTelemetry}
                 onOpenUsageDashboard={handleOpenUsageDashboard}
                 onBack={props.onBack}
                 onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
@@ -2172,6 +2213,17 @@ function SessionChatInner(props: SessionChatProps) {
                         sessionUsage={sessionTelemetry.usage}
                         rateLimit={sessionTelemetry.rateLimit}
                         onOpenUsageDashboard={handleOpenUsageDashboard}
+                        quotaRingTrigger={
+                            <ModelQuotaRingButton
+                                session={props.session}
+                                telemetry={sessionTelemetry}
+                                planQuota={planQuota}
+                                machineLabel={sessionMachineLabel}
+                                onRefresh={handleRefreshTelemetry}
+                                isRefreshing={isRefreshingTelemetry}
+                                onOpenUsageDashboard={handleOpenUsageDashboard}
+                            />
+                        }
                         controlledByUser={controlledByUser}
                         onCollaborationModeChange={
                             codexCollaborationModeSupported && props.session.active && !controlledByUser

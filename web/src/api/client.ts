@@ -33,6 +33,7 @@ import type {
 import type {
     AgyModelsResponse,
     AgentAvailabilityResponse,
+    AgentQuotaResponse,
     CodexModelsResponse,
     CursorMigrateOutcome,
     CursorMigrateToAcpRequest,
@@ -825,6 +826,18 @@ export class ApiClient {
 
     async getSessionUsage(sessionId: string): Promise<SessionUsageResponse> {
         return await this.request<SessionUsageResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/usage`)
+    }
+
+    async getMachineAgentQuota(
+        machineId: string,
+        flavor: string,
+        options?: { refresh?: boolean }
+    ): Promise<AgentQuotaResponse> {
+        const params = new URLSearchParams({ flavor })
+        if (options?.refresh) params.set('refresh', 'true')
+        return await this.request<AgentQuotaResponse>(
+            `/api/machines/${encodeURIComponent(machineId)}/quota?${params.toString()}`
+        )
     }
 
     async restartMachineRunner(machineId: string): Promise<{ message: string }> {

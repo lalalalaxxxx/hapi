@@ -1022,3 +1022,47 @@ export type SessionUsageResponse = {
     latestModel: string | null
     updatedAt: number
 }
+
+export const AgentQuotaWindowSchema = z.object({
+    id: z.string().min(1),
+    label: z.string(),
+    window: z.string().nullable().optional(),
+    windowMinutes: z.number().finite().positive().nullable().optional(),
+    remainingPercent: z.number().finite().min(0).max(100),
+    usedPercent: z.number().finite().min(0).max(100),
+    resetAt: z.number().finite().positive().nullable(),
+    description: z.string().nullable().optional()
+})
+
+export type AgentQuotaWindow = z.infer<typeof AgentQuotaWindowSchema>
+
+export const AgentQuotaGroupSchema = z.object({
+    id: z.string().min(1),
+    name: z.string(),
+    description: z.string().nullable().optional(),
+    families: z.array(z.string()).optional(),
+    windows: z.array(AgentQuotaWindowSchema)
+})
+
+export type AgentQuotaGroup = z.infer<typeof AgentQuotaGroupSchema>
+
+export const AgentQuotaCreditsSchema = z.object({
+    hasCredits: z.boolean(),
+    unlimited: z.boolean(),
+    balance: z.string().nullable()
+})
+
+export type AgentQuotaCredits = z.infer<typeof AgentQuotaCreditsSchema>
+
+export const AgentQuotaResponseSchema = z.object({
+    success: z.boolean(),
+    flavor: z.string(),
+    planType: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    groups: z.array(AgentQuotaGroupSchema).optional(),
+    credits: AgentQuotaCreditsSchema.nullable().optional(),
+    updatedAt: z.number().finite().positive().optional(),
+    error: z.string().optional()
+})
+
+export type AgentQuotaResponse = z.infer<typeof AgentQuotaResponseSchema>

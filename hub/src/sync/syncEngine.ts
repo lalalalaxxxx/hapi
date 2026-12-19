@@ -33,6 +33,7 @@ import { createTitleSuggestionService, type TitleSuggestionService } from './tit
 import { selectForkTranscriptPrefix } from './forkTranscript'
 import { buildForkSessionSummary } from './forkSessionSummary'
 import { isMachineSpawnPreallocatedStub } from '../store/sessions'
+import type { AgentQuotaResponse } from '@hapi/protocol/apiTypes'
 import {
     RpcGateway,
     RpcTargetMissingError,
@@ -4311,6 +4312,13 @@ export class SyncEngine {
         options?: { refresh?: boolean }
     ): Promise<RpcListAgyModelsResponse> {
         return await this.rpcGateway.listAgyModelsForMachine(machineId, options)
+    }
+
+    async getAgentQuotaForMachine(
+        machineId: string,
+        options: { flavor: string; refresh?: boolean; namespace?: string }
+    ): Promise<AgentQuotaResponse> {
+        return await this.rpcGateway.getAgentQuotaForMachine(machineId, options)
     }
 
     async listPiModelsForMachine(machineId: string): Promise<RpcListPiModelsResponse> {

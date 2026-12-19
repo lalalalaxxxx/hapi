@@ -29,6 +29,7 @@ import { selectMobileSessionHeaderSecondary } from '@/lib/sessionHeaderMobileMet
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { markSessionUnread } from '@/lib/sessionLastSeen'
 import { SessionTelemetryPopover } from '@/components/SessionTelemetryPopover'
+import type { ResolvedPlanQuota } from '@/lib/planQuota'
 import { formatCompactTokens, formatUsdAmount, type SessionTelemetry } from '@/lib/sessionTelemetry'
 
 /** Same preference order as session-list chips: display label → host → short id. */
@@ -143,6 +144,7 @@ export function SessionHeader(props: {
     serviceTier?: string | null
     observedModel?: string | null
     telemetry?: SessionTelemetry | null
+    planQuota?: ResolvedPlanQuota | null
     onRefreshTelemetry?: () => void
     isRefreshingTelemetry?: boolean
     onOpenUsageDashboard?: () => void
@@ -493,6 +495,7 @@ export function SessionHeader(props: {
                         <SessionTelemetryPopover
                             session={session}
                             telemetry={props.telemetry}
+                            planQuota={props.planQuota}
                             machineLabel={machineLabel}
                             onRefresh={props.onRefreshTelemetry}
                             isRefreshing={props.isRefreshingTelemetry}

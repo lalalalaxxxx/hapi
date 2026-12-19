@@ -9,6 +9,7 @@ export const queryKeys = {
     sessionUsage: (sessionId: string) => ['session-usage', sessionId] as const,
     machineCodexModels: (machineId: string) => ['machine-codex-models', machineId] as const,
     machineAgentAvailability: (machineId: string) => ['machine-agent-availability', machineId] as const,
+    machineAgentQuota: (machineId: string, flavor: string) => ['machine-agent-quota', machineId, flavor] as const,
     sessionCodexModels: (sessionId: string) => ['session-codex-models', sessionId] as const,
     gitStatus: (sessionId: string) => ['git-status', sessionId] as const,
     sessionFiles: (sessionId: string, query: string) => ['session-files', sessionId, query] as const,

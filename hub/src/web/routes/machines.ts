@@ -225,6 +225,47 @@ export function createMachinesRoutes(getSyncEngine: () => SyncEngine | null): Ho
         }
     })
 
+    app.get('/machines/:id/quota', async (c) => {
+        const engine = getSyncEngine()
+        if (!engine) {
+            return c.json({ success: false, flavor: '', error: 'Not connected' }, 503)
+        }
+
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) {
+            return machine
+        }
+
+        const flavor = (c.req.query('flavor') ?? '').trim().toLowerCase()
+        if (!flavor) {
+            return c.json({ success: false, flavor: '', error: 'flavor is required' }, 400)
+        }
+
+        try {
+            const result = await engine.getAgentQuotaForMachine(machineId, {
+                flavor,
+                refresh: c.req.query('refresh') === 'true',
+                namespace: machine.namespace
+            })
+            c.header('Cache-Control', 'no-store')
+            return c.json(result)
+        } catch (error) {
+            if (error instanceof RpcTargetMissingError) {
+                return c.json({
+                    success: false,
+                    flavor,
+                    error: 'Runner does not support quota queries'
+                })
+            }
+            return c.json({
+                success: false,
+                flavor,
+                error: error instanceof Error ? error.message : 'Failed to query agent quota'
+            }, 500)
+        }
+    })
+
     app.get('/machines/:id/pi-models', async (c) => {
         const engine = getSyncEngine()
         if (!engine) {

@@ -7,7 +7,7 @@ import {
 } from '@hapi/protocol'
 import type { PermissionModeTone } from '@hapi/protocol'
 import * as Popover from '@radix-ui/react-popover'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AgentState, CodexCollaborationMode, PermissionMode } from '@/types/api'
 import type { ConversationStatus } from '@/realtime/types'
 import { getContextBudgetTokens } from '@/chat/modelConfig'
@@ -226,6 +226,7 @@ export function StatusBar(props: {
     sessionUsage?: SessionTelemetryUsage | null
     rateLimit?: SessionRateLimitStatus | null
     onOpenUsageDashboard?: () => void
+    quotaRingTrigger?: ReactNode
 }) {
     const { t } = useTranslation()
     const { preferences: headerMetadata } = useSessionHeaderMetadata()
@@ -337,6 +338,7 @@ export function StatusBar(props: {
     return (
         <div className="flex min-w-0 items-baseline justify-between gap-2 px-2 pb-1">
             <div className="flex min-w-0 items-baseline gap-2">
+                {props.quotaRingTrigger ?? null}
                 <div className="relative top-px sm:top-0.5 flex shrink-0 items-center gap-1.5">
                     <span
                         className={`h-2 w-2 rounded-full ${connectionStatus.dotColor} ${connectionStatus.isPulsing ? 'animate-pulse' : ''}`}
@@ -447,7 +449,7 @@ export function StatusBar(props: {
                                             <span>{t('session.telemetry.cacheHitRate')}: <strong className="font-medium text-[var(--app-fg)] tabular-nums">{sessionUsage.cacheHitRate.toFixed(1)}%</strong></span>
                                         ) : null}
                                         {sessionUsage.totalCostUsd !== null ? (
-                                            <span>{t('session.telemetry.cost')}: <strong className="font-medium text-[var(--app-fg)] tabular-nums">{formatUsdAmount(sessionUsage.totalCostUsd)}</strong></span>
+                                            <span>{t('session.telemetry.cost')}: <strong className="font-medium text-[var(--app-fg)] tabular-nums">{formatUsdAmount(sessionUsage.totalCostUsd)}{sessionUsage.economicsPartial ? '*' : ''}</strong></span>
                                         ) : null}
                                     </div>
                                     {sessionUsage.byModel.length > 0 ? (

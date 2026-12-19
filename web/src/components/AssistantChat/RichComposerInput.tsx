@@ -663,9 +663,32 @@ function supportsPlaintextOnly(): boolean {
     return supportsPlaintextOnlyCached
 }
 
+function isCoarsePointerDevice(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    try {
+        return window.matchMedia('(pointer: coarse)').matches
+    } catch {
+        return false
+    }
+}
+
 function contentEditableValue(disabled: boolean): boolean | 'plaintext-only' {
     if (disabled) return false
+    // On mobile touch devices, `plaintext-only` triggers WebKit/Blink CJK IME
+    // bugs that hide or drop the Pinyin candidate bar; handlePaste/handleKeyDown
+    // already enforce plain text safely with standard contentEditable={true}.
+    if (isCoarsePointerDevice()) return true
     return supportsPlaintextOnly() ? 'plaintext-only' : true
+}
+
+function isCompositionInputEvent(event: Event | undefined): boolean {
+    if (!event) return false
+    const inputEvent = event as InputEvent
+    return Boolean(
+        inputEvent.isComposing
+        || inputEvent.inputType === 'insertCompositionText'
+        || inputEvent.inputType === 'deleteCompositionText'
+    )
 }
 
 export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(function RichComposerInput(
@@ -689,6 +712,8 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
     // null until first sync/emit so mount-time `value` always paints into the DOM.
     const lastEmittedRef = useRef<string | null>(null)
     const composingRef = useRef(false)
+    const preCompositionValueRef = useRef<string | null>(null)
+    const pendingExternalValueRef = useRef<string | null>(null)
     const tooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const hoveredChipRef = useRef<HTMLElement | null>(null)
     const [mentionTooltip, setMentionTooltip] = useState<MentionTooltipState | null>(null)
@@ -740,6 +765,28 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
     }, [clearMentionTooltip, onMirrorChange, renderEditorSegments])
 
     useLayoutEffect(() => {
+        // Never wipe/replace the DOM mid-IME composition — doing so kills the
+        // browser's Pinyin/CJK composition session and dismisses the candidate bar.
+        // If `value` still matches `lastEmittedRef.current` (e.g. an unrelated
+        // prop rerender or a transient draft that cleared back to `''`), clear any
+        // pending external value while keeping the active composition intact.
+        // Reserve forced cancellation for a genuine external reset from non-empty.
+        if (composingRef.current) {
+            if (value === lastEmittedRef.current) {
+                pendingExternalValueRef.current = null
+                return
+            }
+            if (value === '') {
+                composingRef.current = false
+                preCompositionValueRef.current = null
+                pendingExternalValueRef.current = null
+                syncFromValue(value)
+                return
+            }
+            pendingExternalValueRef.current = value
+            return
+        }
+        pendingExternalValueRef.current = null
         if (value === lastEmittedRef.current) return
         syncFromValue(value)
     }, [value, syncFromValue])
@@ -899,16 +946,68 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
         clearMentionTooltip()
     }, [clearMentionTooltip])
 
-    const handleInput = useCallback((_e: ReactFormEvent<HTMLDivElement>) => {
+    const finishComposition = useCallback(() => {
+        if (!composingRef.current) return
+        composingRef.current = false
+        const root = rootRef.current
+        const preComposition = preCompositionValueRef.current
+        const pendingExternal = pendingExternalValueRef.current
+        preCompositionValueRef.current = null
+        pendingExternalValueRef.current = null
+        if (!root) return
+
+        const currentSerialized = serializeComposerSegments(segmentsFromEditor(root))
+        const unchangedFromPreComposition = preComposition !== null && currentSerialized === preComposition
+        if (pendingExternal !== null && unchangedFromPreComposition) {
+            // Composition was cancelled with no committed edit while a deferred
+            // external update (e.g. failed-send draft restoration) was waiting.
+            // Apply the restored draft without calling onEdit so inline errors stay intact.
+            syncFromValue(pendingExternal)
+            return
+        }
+        if (unchangedFromPreComposition && currentSerialized === lastEmittedRef.current) {
+            setDomIsEmpty(editorDomIsEmpty(root))
+            return
+        }
+        onEdit?.()
+        emitFromDom()
+    }, [emitFromDom, onEdit, syncFromValue])
+
+    const handleInput = useCallback((e: ReactFormEvent<HTMLDivElement>) => {
         clearMentionTooltip()
+        const isCompEvent = isCompositionInputEvent(e.nativeEvent)
+        if (isCompEvent) {
+            if (!composingRef.current) {
+                composingRef.current = true
+                preCompositionValueRef.current = lastEmittedRef.current ?? value
+            }
+            const root = rootRef.current
+            if (root) setDomIsEmpty(editorDomIsEmpty(root))
+            return
+        }
         if (composingRef.current) {
+            const inputEvent = e.nativeEvent as InputEvent | undefined
+            const inputType = inputEvent?.inputType ?? ''
+            // Recover if the browser delivered a definitive non-composition edit
+            // without firing compositionend first.
+            if (
+                inputEvent?.isComposing === false
+                && (inputType === 'insertText'
+                    || inputType === 'insertReplacementText'
+                    || inputType === 'insertFromComposition'
+                    || inputType === 'deleteContentBackward'
+                    || inputType === 'deleteContentForward')
+            ) {
+                finishComposition()
+                return
+            }
             const root = rootRef.current
             if (root) setDomIsEmpty(editorDomIsEmpty(root))
             return
         }
         onEdit?.()
         emitFromDom()
-    }, [clearMentionTooltip, emitFromDom, onEdit])
+    }, [clearMentionTooltip, emitFromDom, finishComposition, onEdit, value])
 
     const insertPlainClipboardText = useCallback((text: string) => {
         const root = rootRef.current
@@ -1064,7 +1163,7 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
     }, [domIsEmpty, placeholder])
 
     const handleKeyDown = useCallback((e: ReactKeyboardEvent<HTMLDivElement>) => {
-        if (e.nativeEvent.isComposing || composingRef.current) {
+        if (e.nativeEvent.isComposing || composingRef.current || e.nativeEvent.keyCode === 229) {
             return
         }
         if (e.key === 'Backspace' && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1128,11 +1227,17 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
                 // Prefer plaintext-only when the engine accepts it (Chrome/Safari/FF136+);
                 // handlePaste still forces text/plain for engines that keep HTML paste.
                 contentEditable={contentEditableValue(disabled)}
+                inputMode="text"
                 suppressContentEditableWarning
                 data-testid="rich-composer-input"
                 className={`${className ?? ''}${disabled ? ' cursor-not-allowed opacity-50' : ''}`}
                 onInput={handleInput}
                 onFocus={onFocus}
+                onBlur={() => {
+                    if (composingRef.current) {
+                        finishComposition()
+                    }
+                }}
                 onKeyDown={handleKeyDown}
                 onPointerOver={handlePointerOver}
                 onPointerLeave={handlePointerLeave}
@@ -1140,16 +1245,28 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
                 onCut={(e) => handleCopyOrCut(e, true)}
                 onPaste={handlePaste}
                 onCompositionStart={() => {
-                    composingRef.current = true
+                    if (!composingRef.current) {
+                        composingRef.current = true
+                        const root = rootRef.current
+                        preCompositionValueRef.current = root
+                            ? serializeComposerSegments(segmentsFromEditor(root))
+                            : (lastEmittedRef.current ?? value)
+                    }
+                }}
+                onCompositionUpdate={() => {
+                    if (!composingRef.current) {
+                        composingRef.current = true
+                        preCompositionValueRef.current = lastEmittedRef.current ?? value
+                    }
+                    const root = rootRef.current
+                    if (root) setDomIsEmpty(editorDomIsEmpty(root))
                 }}
                 onCompositionEnd={() => {
-                    composingRef.current = false
-                    onEdit?.()
-                    emitFromDom()
+                    finishComposition()
                 }}
-                onKeyUp={() => {
+                onKeyUp={(e) => {
                     const root = rootRef.current
-                    if (!root || composingRef.current) return
+                    if (!root || composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                     const segments = segmentsFromEditor(root)
                     onMirrorChange({
                         text: mirrorComposerSegments(segments),
@@ -1158,7 +1275,7 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
                 }}
                 onMouseUp={() => {
                     const root = rootRef.current
-                    if (!root) return
+                    if (!root || composingRef.current) return
                     const segments = segmentsFromEditor(root)
                     onMirrorChange({
                         text: mirrorComposerSegments(segments),

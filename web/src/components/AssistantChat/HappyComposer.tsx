@@ -12,6 +12,7 @@ import {
     type FormEvent as ReactFormEvent,
     type KeyboardEvent as ReactKeyboardEvent,
     type MutableRefObject,
+    type ReactNode,
     type SyntheticEvent as ReactSyntheticEvent,
     useCallback,
     useEffect,
@@ -316,6 +317,8 @@ export function HappyComposer(props: {
     rateLimit?: SessionRateLimitStatus | null
     /** Optional navigation handler to open global usage dashboard. */
     onOpenUsageDashboard?: () => void
+    /** Model icon + circular plan quota ring button rendered above the input box. */
+    quotaRingTrigger?: ReactNode
     controlledByUser?: boolean
     concurrentClients?: boolean
     agentFlavor?: string | null
@@ -624,9 +627,15 @@ export function HappyComposer(props: {
         userScheduleGeneration: number
         userAttachmentGeneration: number
     } | null>(null)
+    const { haptic: platformHaptic, isTouch } = usePlatform()
     // Kill-switch only (?richMentions=0 / localStorage=0 / VITE=false). Mount-time
     // read — hard reload required, so no per-keystroke localStorage/URL parse.
-    const [richMentionsEnabled] = useState(() => isRichComposerMentionsEnabled())
+    // On coarse-pointer touch devices (iOS/Android), prefer the native <textarea>
+    // because mobile browsers (especially Safari/WebKit and third-party Chinese
+    // Pinyin IMEs) can hide or drop the IME candidate selection bar inside
+    // contentEditable elements; @ session mentions still work as plain markdown.
+    const [richMentionsFlag] = useState(() => isRichComposerMentionsEnabled())
+    const richMentionsEnabled = richMentionsFlag && !isTouch
     const {
         status: richComposerFueStatus,
         engage: engageRichComposerFue,
@@ -869,7 +878,6 @@ export function HappyComposer(props: {
         prevControlledByUser.current = controlledByUser
     }, [controlledByUser])
 
-    const { haptic: platformHaptic, isTouch } = usePlatform()
     const { isStandalone, isIOS } = usePWAInstall()
     const isIOSPWA = isIOS && isStandalone
     const bottomPaddingClass = isIOSPWA ? 'pb-0' : 'pb-3'
@@ -1273,7 +1281,8 @@ export function HappyComposer(props: {
         const key = e.key
 
         // Avoid intercepting IME composition keystrokes (Enter, arrows, etc.)
-        if (e.nativeEvent.isComposing) {
+        // Mobile Android/CJK IMEs frequently report keyCode 229 even when isComposing is false.
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
             return
         }
 
@@ -2243,6 +2252,7 @@ export function HappyComposer(props: {
                         sessionUsage={props.sessionUsage}
                         rateLimit={props.rateLimit}
                         onOpenUsageDashboard={props.onOpenUsageDashboard}
+                        quotaRingTrigger={props.quotaRingTrigger}
                     />
 
                     {dictationActive && dictation.partialTranscript ? (

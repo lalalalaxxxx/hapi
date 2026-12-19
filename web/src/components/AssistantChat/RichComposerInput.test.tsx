@@ -308,6 +308,243 @@ describe('RichComposerInput controlled synchronization', () => {
         expect(onKeyDown).not.toHaveBeenCalled()
         expect(serializeComposerSegments(segmentsFromEditor(editor))).toBe('hello')
     })
+
+    it('ignores Android/CJK IME keyCode 229 and insertCompositionText inputs during Pinyin composition', () => {
+        const onKeyDown = vi.fn()
+        const onValueChange = vi.fn()
+        const onMirrorChange = vi.fn()
+        render(
+            <RichComposerInput
+                value=""
+                placeholder="Type a message"
+                onValueChange={onValueChange}
+                onMirrorChange={onMirrorChange}
+                onKeyDown={onKeyDown}
+            />
+        )
+
+        const editor = screen.getByTestId('rich-composer-input')
+        expect(editor).toHaveAttribute('inputmode', 'text')
+
+        // Android IMEs can emit keydown with keyCode 229 and isComposing=false
+        fireEvent.keyDown(editor, { key: 'Enter', keyCode: 229, isComposing: false })
+        expect(onKeyDown).not.toHaveBeenCalled()
+
+        // Composition input without prior compositionstart must not flush controlled value
+        editor.textContent = 'nihao'
+        const compositionInput = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertCompositionText',
+            data: 'nihao',
+            isComposing: true,
+        })
+        fireEvent(editor, compositionInput)
+        expect(onValueChange).not.toHaveBeenCalled()
+        expect(screen.queryByText('Type a message')).not.toBeInTheDocument()
+
+        // Final commit emits the selected Chinese text
+        editor.textContent = '你好'
+        fireEvent.compositionEnd(editor, { data: '你好' })
+        expect(onValueChange).toHaveBeenLastCalledWith('你好')
+    })
+
+    it('does not clobber DOM nodes with non-empty external value updates while IME composition is active and reconciles on cancel', () => {
+        const onEdit = vi.fn()
+        const onValueChange = vi.fn()
+        const { rerender } = render(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+
+        const editor = screen.getByTestId('rich-composer-input')
+        // User begins Pinyin composition in an empty composer while a delayed failed-send restoration arrives
+        fireEvent.compositionStart(editor)
+        editor.textContent = 'ni'
+        fireEvent.compositionUpdate(editor, { data: 'ni' })
+
+        rerender(
+            <RichComposerInput
+                value="restored failed prompt"
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+        // Must not clobber active composition DOM
+        expect(editor.textContent).toBe('ni')
+
+        // User cancels Pinyin composition (ESC -> empty DOM, matches pre-composition '')
+        editor.textContent = ''
+        fireEvent.compositionEnd(editor, { data: '' })
+
+        // Restored draft is applied cleanly WITHOUT calling onEdit (so send-error stays visible)
+        expect(editor.textContent).toBe('restored failed prompt')
+        expect(onEdit).not.toHaveBeenCalled()
+        expect(onValueChange).not.toHaveBeenCalled()
+    })
+
+    it('protects provisional text when insertCompositionText arrives without compositionstart and an external rerender occurs', () => {
+        const onValueChange = vi.fn()
+        const { rerender } = render(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+            />
+        )
+
+        const editor = screen.getByTestId('rich-composer-input')
+        editor.textContent = 'nihao'
+        fireEvent(
+            editor,
+            new InputEvent('input', {
+                bubbles: true,
+                inputType: 'insertCompositionText',
+                data: 'nihao',
+                isComposing: true,
+            })
+        )
+
+        // External prop update arrives mid-composition without prior compositionstart
+        rerender(
+            <RichComposerInput
+                value="stale draft"
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+            />
+        )
+        expect(editor.textContent).toBe('nihao')
+
+        // User commits candidate
+        editor.textContent = '你好'
+        fireEvent.compositionEnd(editor, { data: '你好' })
+        expect(onValueChange).toHaveBeenLastCalledWith('你好')
+    })
+
+    it('clears deferred external draft when controlled value returns to empty while preserving active composition for commit or cancel', () => {
+        const onEdit = vi.fn()
+        const onValueChange = vi.fn()
+        const { rerender } = render(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+
+        const editor = screen.getByTestId('rich-composer-input')
+        fireEvent.compositionStart(editor)
+        editor.textContent = 'ni'
+        fireEvent.compositionUpdate(editor, { data: 'ni' })
+
+        // Restored draft arrives mid-composition, then gets cleared back to '' before composition ends
+        rerender(
+            <RichComposerInput
+                value="restored draft"
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+        rerender(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+
+        // Composition must remain active so committing Chinese text still emits onValueChange and onEdit
+        editor.textContent = '你'
+        fireEvent.compositionEnd(editor, { data: '你' })
+        expect(onValueChange).toHaveBeenLastCalledWith('你')
+        expect(onEdit).toHaveBeenCalledTimes(1)
+
+        // Start a second composition from an empty editor where resolveSessionMentionTooltip changes mid-composition
+        rerender(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+            />
+        )
+        onValueChange.mockClear()
+        onEdit.mockClear()
+        fireEvent.compositionStart(editor)
+        editor.textContent = 'hao'
+        fireEvent.compositionUpdate(editor, { data: 'hao' })
+        rerender(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+                resolveSessionMentionTooltip={() => ({
+                    model: { title: 't', lines: [], ariaLabel: 't' },
+                    session: null
+                })}
+            />
+        )
+        // Cancelling keeps empty without resurfacing any draft
+        editor.textContent = ''
+        fireEvent.compositionEnd(editor, { data: '' })
+        expect(editor.textContent).toBe('')
+        expect(onEdit).not.toHaveBeenCalled()
+
+        // Starting again with a rerender and committing still emits cleanly
+        fireEvent.compositionStart(editor)
+        editor.textContent = '好'
+        rerender(
+            <RichComposerInput
+                value=""
+                onValueChange={onValueChange}
+                onMirrorChange={() => {}}
+                onEdit={onEdit}
+                resolveSessionMentionTooltip={() => ({
+                    model: { title: 't2', lines: [], ariaLabel: 't2' },
+                    session: null
+                })}
+            />
+        )
+        fireEvent.compositionEnd(editor, { data: '好' })
+        expect(onValueChange).toHaveBeenLastCalledWith('好')
+        expect(onEdit).toHaveBeenCalledTimes(1)
+    })
+
+    it('avoids plaintext-only contentEditable on coarse-pointer touch devices', () => {
+        const originalMatchMedia = window.matchMedia
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+            matches: query === '(pointer: coarse)',
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+        })) as typeof window.matchMedia
+
+        try {
+            render(
+                <RichComposerInput
+                    value=""
+                    onValueChange={() => {}}
+                    onMirrorChange={() => {}}
+                />
+            )
+            const editor = screen.getByTestId('rich-composer-input')
+            expect(editor.getAttribute('contenteditable')).toBe('true')
+        } finally {
+            window.matchMedia = originalMatchMedia
+        }
+    })
 })
 
 describe('RichComposerInput paste', () => {

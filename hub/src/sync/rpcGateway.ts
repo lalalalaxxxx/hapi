@@ -1,6 +1,7 @@
 import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@hapi/protocol/types'
 import { PERMISSION_REQUEST_NOT_FOUND_MESSAGE, RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import {
+    AgentQuotaResponseSchema,
     ArchiveCodexSessionRpcResponseSchema,
     AgentAvailabilityResponseSchema,
     CursorChatStoreStatusSchema,
@@ -10,6 +11,7 @@ import {
 import type {
     AgyModelsResponse,
     AgentAvailabilityResponse,
+    AgentQuotaResponse,
     CodexModelSummary,
     CodexModelsResponse,
     CommandResponse,
@@ -598,6 +600,30 @@ export class RpcGateway {
         return await this.machineRpc(machineId, RPC_METHODS.ListAgyModels, params, MODEL_LIST_RPC_TIMEOUT_MS) as RpcListAgyModelsResponse
     }
 
+    async getAgentQuotaForMachine(
+        machineId: string,
+        options: { flavor: string; refresh?: boolean; namespace?: string }
+    ): Promise<AgentQuotaResponse> {
+        const method = `${machineId}:${RPC_METHODS.GetAgentQuota}`
+        const params = {
+            flavor: options.flavor,
+            refresh: options.refresh === true
+        }
+        const raw = await this.rpcCall(method, params, MODEL_LIST_RPC_TIMEOUT_MS, {
+            expectedNamespace: options.namespace,
+            expectedMachineId: machineId
+        })
+        const parsed = AgentQuotaResponseSchema.safeParse(raw)
+        if (!parsed.success) {
+            return {
+                success: false,
+                flavor: options.flavor,
+                error: 'Invalid quota response from runner'
+            }
+        }
+        return parsed.data
+    }
+
     async listPiModelsForMachine(machineId: string): Promise<RpcListPiModelsResponse> {
         return await this.machineRpc(machineId, RPC_METHODS.ListPiModelsForMachine, {}, MODEL_LIST_RPC_TIMEOUT_MS) as RpcListPiModelsResponse
     }
@@ -620,7 +646,12 @@ export class RpcGateway {
         return await this.rpcCall(`${machineId}:${method}`, params, timeoutMs)
     }
 
-    private async rpcCall(method: string, params: unknown, timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS): Promise<unknown> {
+    private async rpcCall(
+        method: string,
+        params: unknown,
+        timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
+        ownership?: { expectedNamespace?: string; expectedMachineId?: string }
+    ): Promise<unknown> {
         const socketId = this.rpcRegistry.getSocketIdForMethod(method)
         if (!socketId) {
             throw new RpcTargetMissingError(method, 'handler-not-registered')
@@ -629,6 +660,25 @@ export class RpcGateway {
         const socket = this.io.of('/cli').sockets.get(socketId)
         if (!socket) {
             throw new RpcTargetMissingError(method, 'socket-disconnected')
+        }
+
+        if (ownership?.expectedNamespace !== undefined) {
+            const socketNamespace = typeof socket.data?.namespace === 'string'
+                ? socket.data.namespace
+                : null
+            if (socketNamespace !== ownership.expectedNamespace) {
+                throw new RpcTargetMissingError(method, 'handler-not-registered')
+            }
+        }
+
+        if (ownership?.expectedMachineId !== undefined) {
+            const auth = socket.handshake?.auth as Record<string, unknown> | undefined
+            const authMachineId = typeof auth?.machineId === 'string' ? auth.machineId : null
+            const inMachineRoom = typeof socket.rooms?.has === 'function'
+                && socket.rooms.has(`machine:${ownership.expectedMachineId}`)
+            if (authMachineId !== ownership.expectedMachineId && !inMachineRoom) {
+                throw new RpcTargetMissingError(method, 'handler-not-registered')
+            }
         }
 
         const response = await socket.timeout(timeoutMs).emitWithAck('rpc-request', {

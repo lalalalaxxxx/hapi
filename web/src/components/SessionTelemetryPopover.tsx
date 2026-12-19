@@ -5,11 +5,17 @@ import {
     getCopilotAgentModeLabel,
     getPermissionModeLabel
 } from '@hapi/protocol'
-import type { PermissionMode, Session } from '@/types/api'
-import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
+import type { AgentQuotaWindow, PermissionMode, Session } from '@/types/api'
+import { ModelBrandIcon } from '@/components/ModelBrandIcon'
 import { CheckIcon, CopyIcon } from '@/components/icons'
 import { formatDuration } from '@/chat/presentation'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
+import {
+    formatQuotaResetCountdown,
+    formatQuotaResetDateTime,
+    type ResolvedPlanQuota
+} from '@/lib/planQuota'
+import { resolveEffectiveModelId } from '@/lib/sessionModelLabel'
 import { formatAbsoluteDateTime, formatRelativeTime } from '@/lib/relativeTime'
 import {
     formatCompactTokens,
@@ -69,6 +75,65 @@ function formatResetTime(endsAt: number): string {
     }
 }
 
+function formatPercentText(value: number): string {
+    const rounded = Math.round(value * 10) / 10
+    return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+function localizeQuotaWindowLabel(
+    window: AgentQuotaWindow,
+    t: (key: string, params?: Record<string, string | number>) => string
+): string {
+    if (window.window === '5h' || window.windowMinutes === 300) {
+        return t('session.quota.window.5h')
+    }
+    if (window.window === 'weekly' || window.windowMinutes === 10_080) {
+        return t('session.quota.window.weekly')
+    }
+    if (window.window === 'daily' || window.windowMinutes === 1_440) {
+        return t('session.quota.window.daily')
+    }
+    if (typeof window.windowMinutes === 'number' && Number.isFinite(window.windowMinutes) && window.windowMinutes > 0) {
+        if (window.windowMinutes % 1_440 === 0) {
+            return t('session.quota.window.days', { days: window.windowMinutes / 1_440 })
+        }
+        if (window.windowMinutes % 60 === 0) {
+            return t('session.quota.window.hours', { hours: window.windowMinutes / 60 })
+        }
+        return t('session.quota.window.minutes', { minutes: window.windowMinutes })
+    }
+    const trimmed = window.label.trim()
+    if (!trimmed || trimmed.toLowerCase() === 'plan limit' || trimmed.toLowerCase() === 'quota') {
+        return t('session.quota.window.generic')
+    }
+    return trimmed
+}
+
+function localizeQuotaGroupName(
+    name: string,
+    nameKey: string | null | undefined,
+    t: (key: string) => string
+): string {
+    if (nameKey) return t(nameKey)
+    const trimmed = name.trim()
+    return trimmed || t('session.quota.group.planLimit')
+}
+
+function quotaTone(usedPercent: number): { text: string; bar: string } {
+    if (usedPercent >= 90) return { text: 'text-red-500', bar: 'bg-red-500' }
+    if (usedPercent >= 70) return { text: 'text-amber-500', bar: 'bg-amber-500' }
+    return { text: 'text-emerald-600 dark:text-emerald-400', bar: 'bg-emerald-500' }
+}
+
+function formatCreditsBalance(raw: string | null): string | null {
+    if (!raw) return null
+    const num = Number(raw)
+    if (Number.isFinite(num)) {
+        return num.toLocaleString(undefined, { maximumFractionDigits: 2 })
+    }
+    return raw
+}
+
 function CopyableIdRow(props: { label: string; value: string }) {
     const { copied, copy } = useCopyToClipboard()
     const { t } = useTranslation()
@@ -100,27 +165,85 @@ function contextBarTone(usedPercentage: number | null): { text: string; bar: str
     return { text: 'text-[var(--app-fg)]', bar: 'bg-[var(--app-link)]' }
 }
 
+function QuotaWindowCard(props: {
+    window: AgentQuotaWindow
+    nowMs: number
+    locale: string
+    t: (key: string, params?: Record<string, string | number>) => string
+}) {
+    const { window: w, nowMs, locale, t } = props
+    const tone = quotaTone(w.usedPercent)
+    const label = localizeQuotaWindowLabel(w, t)
+    const resetDate = formatQuotaResetDateTime(w.resetAt, locale)
+    const countdown = formatQuotaResetCountdown(w.resetAt, nowMs, t)
+
+    return (
+        <div className="space-y-1">
+            <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                <span className="min-w-0 truncate font-medium text-[var(--app-fg)]">{label}</span>
+                <span className="shrink-0 tabular-nums">
+                    <strong className={`font-semibold ${tone.text}`}>
+                        {t('session.quota.remainingPercent', { percent: formatPercentText(w.remainingPercent) })}
+                    </strong>
+                    <span className="ml-1.5 text-[10px] text-[var(--app-hint)]">
+                        {t('session.quota.usedPercent', { percent: formatPercentText(w.usedPercent) })}
+                    </span>
+                </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--app-bg)] border border-[var(--app-border)]/40">
+                <div
+                    className={`h-full rounded-full transition-all ${tone.bar}`}
+                    style={{ width: `${Math.min(100, Math.max(w.usedPercent > 0 ? 2 : 0, w.usedPercent))}%` }}
+                />
+            </div>
+            {(resetDate || countdown) ? (
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--app-hint)] tabular-nums">
+                    <span>{t('session.quota.nextReset')}</span>
+                    <span className="truncate">
+                        {[countdown, resetDate].filter(Boolean).join(' · ')}
+                    </span>
+                </div>
+            ) : null}
+        </div>
+    )
+}
+
 export function SessionTelemetryPopover(props: {
     session: Session
     telemetry: SessionTelemetry
+    planQuota?: ResolvedPlanQuota | null
     machineLabel?: string | null
     onRefresh?: () => void
     isRefreshing?: boolean
     onOpenUsageDashboard?: () => void
     trigger?: React.ReactNode
+    side?: 'top' | 'bottom'
+    align?: 'start' | 'center' | 'end'
 }) {
-    const { session, telemetry, machineLabel, onRefresh, isRefreshing, onOpenUsageDashboard } = props
-    const { t } = useTranslation()
+    const {
+        session,
+        telemetry,
+        planQuota,
+        machineLabel,
+        onRefresh,
+        isRefreshing,
+        onOpenUsageDashboard,
+        side = 'bottom',
+        align = 'end'
+    } = props
+    const { t, locale } = useTranslation()
     const [open, setOpen] = useState(false)
     const [now, setNow] = useState(() => Date.now())
 
     const hasLiveTurn = Boolean(open && session.active && session.thinking && session.activeTurnStartedAt)
     useEffect(() => {
-        if (!hasLiveTurn) return
+        if (!open) return
         setNow(Date.now())
-        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        if (!hasLiveTurn && !planQuota?.nextResetAt) return
+        const intervalMs = hasLiveTurn ? 1000 : 30_000
+        const timer = window.setInterval(() => setNow(Date.now()), intervalMs)
         return () => window.clearInterval(timer)
-    }, [hasLiveTurn])
+    }, [open, hasLiveTurn, planQuota?.nextResetAt])
 
     const [rateLimitNow, setRateLimitNow] = useState(() => Date.now())
     useEffect(() => {
@@ -171,6 +294,9 @@ export function SessionTelemetryPopover(props: {
             : { label: t('misc.online'), cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' }
 
     const lastActiveAt = session.activeAt || session.updatedAt || session.createdAt
+    const formattedCredits = planQuota?.credits?.hasCredits
+        ? (planQuota.credits.unlimited ? t('session.quota.creditsUnlimited') : formatCreditsBalance(planQuota.credits.balance))
+        : null
 
     return (
         <Popover.Root open={open} onOpenChange={handleOpenChange}>
@@ -194,8 +320,8 @@ export function SessionTelemetryPopover(props: {
             </Popover.Trigger>
             <Popover.Portal>
                 <Popover.Content
-                    side="bottom"
-                    align="end"
+                    side={side}
+                    align={align}
                     sideOffset={8}
                     collisionPadding={10}
                     data-testid="session-telemetry-popover"
@@ -226,6 +352,85 @@ export function SessionTelemetryPopover(props: {
                     </div>
 
                     <div className="mt-3 space-y-3">
+                        {/* Plan Quota Section (Hero section) */}
+                        {planQuota ? (
+                            <section className="space-y-1.5" data-testid="session-plan-quota-section">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--app-hint)]">
+                                        {t('session.quota.section.title')}
+                                    </span>
+                                    <span className="truncate text-[10px] font-medium text-[var(--app-fg)]">
+                                        {localizeQuotaGroupName(planQuota.activeGroup.name, planQuota.activeGroupNameKey, t)}
+                                        {planQuota.planType ? ` · ${planQuota.planType}` : ''}
+                                    </span>
+                                </div>
+                                <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)]/60 px-2.5 py-2.5 space-y-2.5">
+                                    {planQuota.activeGroup.windows.map((w) => (
+                                        <QuotaWindowCard
+                                            key={w.id}
+                                            window={w}
+                                            nowMs={now}
+                                            locale={locale}
+                                            t={t}
+                                        />
+                                    ))}
+                                    {formattedCredits ? (
+                                        <div className="flex items-center justify-between gap-2 border-t border-[var(--app-divider)] pt-1.5 text-[11px]">
+                                            <span className="text-[var(--app-hint)]">{t('session.quota.credits')}</span>
+                                            <span className="font-medium tabular-nums text-[var(--app-fg)]">{formattedCredits}</span>
+                                        </div>
+                                    ) : null}
+                                    {planQuota.otherGroups.length > 0 ? (
+                                        <div className="border-t border-[var(--app-divider)] pt-2 space-y-2">
+                                            {planQuota.otherGroups.map((group) => (
+                                                <div key={group.id} className="space-y-1.5">
+                                                    <div className="text-[10px] font-medium text-[var(--app-hint)]">
+                                                        {localizeQuotaGroupName(group.name, null, t)}
+                                                    </div>
+                                                    {group.windows.map((w) => (
+                                                        <QuotaWindowCard
+                                                            key={w.id}
+                                                            window={w}
+                                                            nowMs={now}
+                                                            locale={locale}
+                                                            t={t}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : null}
+                                </div>
+                            </section>
+                        ) : activeRateLimit ? (
+                            <section
+                                className={`rounded-lg border px-2.5 py-2 ${
+                                    activeRateLimit.kind === 'reached'
+                                        ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
+                                        : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between gap-2 font-medium">
+                                    <span>
+                                        {activeRateLimit.kind === 'reached'
+                                            ? t('session.telemetry.rateLimitReached')
+                                            : t('session.telemetry.rateLimitWarning')}
+                                    </span>
+                                    {activeRateLimit.utilization !== null ? (
+                                        <span className="tabular-nums">{Math.round(activeRateLimit.utilization * 100)}%</span>
+                                    ) : null}
+                                </div>
+                                <div className="mt-0.5 text-[11px] opacity-90">
+                                    {[
+                                        activeRateLimit.limitType,
+                                        activeRateLimit.endsAt > 0
+                                            ? t('session.telemetry.rateLimitResetsAt', { time: formatResetTime(activeRateLimit.endsAt) })
+                                            : null
+                                    ].filter(Boolean).join(' · ')}
+                                </div>
+                            </section>
+                        ) : null}
+
                         {/* Model & Runtime Config */}
                         <section className="space-y-1.5">
                             <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--app-hint)]">
@@ -234,7 +439,15 @@ export function SessionTelemetryPopover(props: {
                             <div className="rounded-lg border border-[var(--app-border)] bg-[var(--app-subtle-bg)]/50 px-2.5 py-2 space-y-1.5">
                                 <div className="flex items-center justify-between gap-2">
                                     <div className="flex min-w-0 items-center gap-1.5">
-                                        <AgentFlavorIcon flavor={telemetry.agentFlavor} className="h-4 w-4 shrink-0" />
+                                        <ModelBrandIcon
+                                            model={resolveEffectiveModelId({
+                                                configuredModel: telemetry.configuredModel,
+                                                observedModel: telemetry.observedModel,
+                                                displayModel: telemetry.displayModel
+                                            })}
+                                            agentFlavor={telemetry.agentFlavor}
+                                            className="h-4 w-4 shrink-0"
+                                        />
                                         <span className="truncate font-semibold text-sm text-[var(--app-fg)]" title={telemetry.observedModel ?? telemetry.displayModel ?? undefined}>
                                             {telemetry.displayModel ?? t('session.telemetry.modelUnknown')}
                                         </span>
@@ -305,36 +518,6 @@ export function SessionTelemetryPopover(props: {
                             </div>
                         </section>
 
-                        {/* Rate Limit Warning / Reached */}
-                        {activeRateLimit ? (
-                            <section
-                                className={`rounded-lg border px-2.5 py-2 ${
-                                    activeRateLimit.kind === 'reached'
-                                        ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
-                                        : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                                }`}
-                            >
-                                <div className="flex items-center justify-between gap-2 font-medium">
-                                    <span>
-                                        {activeRateLimit.kind === 'reached'
-                                            ? t('session.telemetry.rateLimitReached')
-                                            : t('session.telemetry.rateLimitWarning')}
-                                    </span>
-                                    {activeRateLimit.utilization !== null ? (
-                                        <span className="tabular-nums">{Math.round(activeRateLimit.utilization * 100)}%</span>
-                                    ) : null}
-                                </div>
-                                <div className="mt-0.5 text-[11px] opacity-90">
-                                    {[
-                                        activeRateLimit.limitType,
-                                        activeRateLimit.endsAt > 0
-                                            ? t('session.telemetry.rateLimitResetsAt', { time: formatResetTime(activeRateLimit.endsAt) })
-                                            : null
-                                    ].filter(Boolean).join(' · ')}
-                                </div>
-                            </section>
-                        ) : null}
-
                         {/* Context Window */}
                         {telemetry.context ? (
                             <section className="space-y-1.5">
@@ -384,6 +567,7 @@ export function SessionTelemetryPopover(props: {
                                                 saved: formatCompactTokens(telemetry.usage.tokensSavedByCompact)
                                             })
                                             : t('session.telemetry.compactions', { count: telemetry.usage.compactCount })}
+                                        {telemetry.usage.economicsPartial ? ' *' : ''}
                                     </div>
                                 ) : null}
                             </section>
@@ -439,7 +623,11 @@ export function SessionTelemetryPopover(props: {
                                         </div>
                                     </div>
 
-                                    {!telemetry.usage.isPartialWindow && telemetry.usage.economicsPartial && (telemetry.usage.totalCostUsd !== null || telemetry.usage.totalDurationMs !== null) ? (
+                                    {!telemetry.usage.isPartialWindow && telemetry.usage.economicsPartial && (
+                                        telemetry.usage.totalCostUsd !== null
+                                        || telemetry.usage.totalDurationMs !== null
+                                        || telemetry.usage.compactCount > 0
+                                    ) ? (
                                         <div className="text-[10px] text-[var(--app-hint)]">
                                             * {t('session.telemetry.partialWindow')}
                                         </div>
@@ -458,7 +646,10 @@ export function SessionTelemetryPopover(props: {
                                             <span>{t('session.telemetry.requests')}: <strong className="font-medium text-[var(--app-fg)] tabular-nums">{telemetry.usage.requests.toLocaleString()}</strong></span>
                                         ) : null}
                                         {telemetry.usage.totalDurationMs !== null ? (
-                                            <span>{t('session.telemetry.duration')}: <strong className="font-medium text-[var(--app-fg)] tabular-nums">{formatDuration(telemetry.usage.totalDurationMs)}</strong></span>
+                                            <span>
+                                                {t('session.telemetry.duration')}{telemetry.usage.economicsPartial ? ' *' : ''}:{' '}
+                                                <strong className="font-medium text-[var(--app-fg)] tabular-nums">{formatDuration(telemetry.usage.totalDurationMs)}</strong>
+                                            </span>
                                         ) : null}
                                     </div>
 
