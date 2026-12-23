@@ -1937,7 +1937,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       await releaseRunnerLock(runnerLockHandle);
 
       logger.debug('[RUNNER RUN] Cleanup completed, exiting process');
-      process.exit(0);
+      // Preserve the failure for supervisors even when cleanup succeeded.
+      process.exit(source === 'exception' ? 1 : 0);
     };
 
     logger.debug('[RUNNER RUN] Runner started successfully, waiting for shutdown request');

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 const guard = vi.hoisted(() => ({
@@ -43,12 +44,15 @@ vi.mock('@/utils/process', () => ({
     killProcessByChildProcess: vi.fn(async () => undefined)
 }));
 
+let stdin: EventEmitter;
+
 vi.mock('node:child_process', () => ({
     spawn: vi.fn(() => {
         spawnState.spawnCallOrder.push('spawn');
         spawnState.exitHandlers = [];
         spawnState.closeHandlers = [];
         spawnState.stdoutDataHandlers = [];
+        stdin = new EventEmitter();
         const handlers = new Map<string, Array<(...args: unknown[]) => void>>();
         const proc = {
             get pid() {
@@ -72,10 +76,10 @@ vi.mock('node:child_process', () => ({
                     handlers.set(`stderr:${event}`, [...(handlers.get(`stderr:${event}`) ?? []), handler]);
                 })
             },
-            stdin: {
+            stdin: Object.assign(stdin, {
                 end: (...args: unknown[]) => spawnState.stdinEnd(...args),
                 write: (chunk: string) => spawnState.stdinWrite(chunk)
-            },
+            }),
             on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
                 if (event === 'exit') {
                     spawnState.exitHandlers.push(handler as (code: number | null, signal: NodeJS.Signals | null) => void);
@@ -160,6 +164,29 @@ describe('AcpStdioTransport agent CLI guard', () => {
         }
         expect(guard.unregister).toHaveBeenCalledTimes(1);
         expect(guard.unregister).toHaveBeenCalledWith({ childPid: 424242 });
+    });
+
+    test('handles a broken stdin before child exit without releasing the guard early', async () => {
+        const transport = await AcpStdioTransport.create({ command: 'agent', args: ['acp'] });
+        const request = transport.sendRequestWithDispatch('initialize');
+        const results = Promise.allSettled([request.dispatched, request.completed]);
+        const error = Object.assign(new Error('broken pipe'), { code: 'EPIPE' });
+
+        stdin.emit('error', error);
+
+        expect(await results).toEqual([
+            { status: 'rejected', reason: error },
+            { status: 'rejected', reason: error }
+        ]);
+        expect(isAcpIndeterminateError(error)).toBe(true);
+        await expect(transport.sendRequest('session/new')).rejects.toBe(error);
+        expect(spawnState.stdinWrite).toHaveBeenCalledTimes(1);
+        expect(guard.unregister).not.toHaveBeenCalled();
+
+        for (const handler of spawnState.closeHandlers) handler(1, null);
+        expect(guard.unregister).toHaveBeenCalledTimes(1);
+        // A late stream error must still have a listener after teardown.
+        stdin.emit('error', error);
     });
 
     test('does not register guard for non-agent ACP backends', async () => {

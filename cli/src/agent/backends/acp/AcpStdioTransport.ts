@@ -156,6 +156,13 @@ export class AcpStdioTransport {
             logger.debug('[ACP] agent CLI guard armed', describeAgentAcpGuardState(childPid));
         }
 
+        // A child that exits during a write can emit EPIPE on stdin independently
+        // of the write callback. Keep the listener through close for late errors.
+        this.process.stdin.on('error', (error) => {
+            logger.debug('[ACP] stdin error', error);
+            this.markClosed(error);
+        });
+
         this.process.stdout.setEncoding('utf8');
         this.process.stdout.on('data', (chunk) => this.handleStdout(chunk));
 
